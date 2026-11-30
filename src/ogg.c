@@ -59,10 +59,6 @@ static bool initOGG(WRC_Stream* ctx)
 
 	ctx->shutdown = shutdownOGG;
 
-	// these must be set by WRC__decodeOGG()
-	ctx->sampleRate = 0;
-	ctx->numChannels = 0;
-
 	return true;
 }
 
@@ -181,7 +177,7 @@ static bool initOpusStream(WRC_Stream* ctx, const ogg_packet* op)
 	int gain = (int16_t)(d[16] | (d[17] << 8));
 	opus_decoder_ctl(ctx->ogg.opusDec, OPUS_SET_GAIN(gain));
 
-	if(ctx->sampleRate != 48000 || ctx->numChannels != channels)
+	if((!ctx->ogg.audioInited) || (ctx->sampleRate != 48000) || (ctx->numChannels != channels))
 	{
 		ctx->sampleRate = 48000;
 		ctx->numChannels = channels;
@@ -193,6 +189,7 @@ static bool initOpusStream(WRC_Stream* ctx, const ogg_packet* op)
 					ctx->sampleRate, ctx->numChannels);
 			return false;
 		}
+		ctx->ogg.audioInited=true;
 	}
 
 	ctx->ogg.state = WRC_OGGDEC_OPUSTAGS;
@@ -409,8 +406,9 @@ bool WRC__decodeOGG(WRC_Stream* ctx, void* data, size_t size)
 
 			sendCurrentTitleToUser(ctx, artist, title);
 
-			if(vi->rate != ctx->sampleRate || vi->channels != ctx->numChannels)
+			if((!ctx->ogg.audioInited) || (vi->rate != ctx->sampleRate) || (vi->channels != ctx->numChannels))
 			{
+				ctx->ogg.audioInited=true;
 				ctx->sampleRate = vi->rate;
 				ctx->numChannels = vi->channels;
 				ctx->ogg.maxBufSamplesPerChan = WRC__decBufSize/vi->channels;

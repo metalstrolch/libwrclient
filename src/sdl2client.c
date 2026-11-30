@@ -16,6 +16,18 @@
 
 #define eprintf(...) fprintf(stderr, __VA_ARGS__)
 
+#include <unistd.h>
+#include <signal.h>
+
+WRC_Stream* stream = NULL;
+
+static void handle_sig(int signum) {
+	if(stream != NULL)
+	{
+		WRC_StopStreaming(stream);
+	}
+}
+
 static void playbackCB_SDL(void* userdata, int16_t* samples, size_t numSamples)
 {
 	SDL_AudioDeviceID* dev = userdata;
@@ -30,6 +42,7 @@ static void playbackCB_SDL(void* userdata, int16_t* samples, size_t numSamples)
 
 static int initAudioCB_SDL(void* userdata, int sampleRate, int numChannels)
 {
+	printf("Stream requests %d Hz %d channels\n", sampleRate, numChannels);
 	SDL_AudioDeviceID* oldDev = userdata;
 	if(*oldDev != 0)
 	{
@@ -81,6 +94,11 @@ static void reportErrorCB_SDL(void* userdata, int errorCode, const char* errorms
 
 int main(int argc, char** argv)
 {
+	struct sigaction sa = {0};
+	sa.sa_handler = handle_sig;
+	sigaction(SIGINT, &sa, NULL);
+	sigaction(SIGTERM, &sa, NULL);
+
 	if(argc < 2)
 	{
 		eprintf("Usage: %s <mp3 stream URL>\n",  argv[0]);
@@ -93,7 +111,7 @@ int main(int argc, char** argv)
 	WRC_Init();
 
 	SDL_AudioDeviceID audioDev = 0;
-	WRC_Stream* stream = WRC_CreateStream(url, playbackCB_SDL, initAudioCB_SDL, &audioDev);
+	stream = WRC_CreateStream(url, playbackCB_SDL, initAudioCB_SDL, &audioDev);
 
 	WRC_SetMetadataCallbacks(stream, stationInfoCB_SDL,  currentTitleCB_SDL);
 
@@ -107,6 +125,7 @@ int main(int argc, char** argv)
 	}
 
 	WRC_Shutdown();
+        WRC_CleanupStream(stream);
 
 	SDL_Quit();
 

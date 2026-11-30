@@ -70,11 +70,26 @@ static bool initAAC(WRC_Stream* ctx)
 	NeAACDecSetConfiguration(ctx->aac.dec, cfg);
 	return true;
 }
-
+#include <unistd.h>
 bool WRC__decodeAAC(WRC_Stream* ctx, void* data, size_t size)
 {
+	char * cdata = (char*)data;
 	struct WRC__aacContext* a = &ctx->aac;
+	/* Skip ID3 tag if we have to. Minimum length = 10 bytes */
+	if((size > 10) && (memcmp(data, "ID3", 3) == 0))
+	{
+	   /* get the size of the TAG */
+           uint32_t tag_size = ((uint32_t)(cdata[6] & 0x7F) << 21) |
+                             ((uint32_t)(cdata[7] & 0x7F) << 14) |
+                             ((uint32_t)(cdata[8] & 0x7F) << 7)  |
+                             ((uint32_t)(cdata[9] & 0x7F));
+	   if(size > tag_size)
+	   {
+	       size -= tag_size;
+	       data += tag_size;
+	   }
 
+	}
 	if(a->dec == NULL && !initAAC(ctx))
 		return false;
 
@@ -124,7 +139,7 @@ bool WRC__decodeAAC(WRC_Stream* ctx, void* data, size_t size)
 		if(fi.samples == 0)
 			continue;
 
-		if((int)fi.samplerate != ctx->sampleRate || (int)fi.channels != ctx->numChannels)
+		if((!ctx->aac.audioInited) || ((int)fi.samplerate) != ctx->sampleRate || ((int)fi.channels) != ctx->numChannels)
 		{
 			ctx->sampleRate = fi.samplerate;
 			ctx->numChannels = fi.channels;
@@ -135,6 +150,7 @@ bool WRC__decodeAAC(WRC_Stream* ctx, void* data, size_t size)
 						ctx->sampleRate, ctx->numChannels);
 				return false;
 			}
+			ctx->aac.audioInited=true;
 		}
 
 		size_t done = 0;

@@ -36,6 +36,7 @@ enum WRC__CONTENT_TYPE {
 	WRC_CONTENT_MP3,
 	WRC_CONTENT_OGGVORBIS,
 	WRC_CONTENT_AAC,
+	WRC_CONTENT_MPEGTS,
 	// TODO: other formats?
 };
 
@@ -56,6 +57,7 @@ enum WRC__OGG_DECODE_STATE {
 	WRC_OGGDEC_STREAMDEC,
 	WRC_OGGDEC_OPUSTAGS // opus only: waiting for the OpusTags header
 };
+
 
 // number of samples in the temporary decoding buffer that is then passed to WRC_playbackCB()
 // => not more than WRC__decBufSize samples will be sent to the user at once
@@ -91,6 +93,7 @@ struct WRC__oggVorbisContext
 
 	enum WRC__OGG_DECODE_STATE state;
 	int maxBufSamplesPerChan;
+	bool             audioInited;
 };
 
 #endif // WRC_OGG
@@ -107,6 +110,8 @@ struct WRC__aacContext
 	unsigned char* buf; // unconsumed input (ADTS frames may span chunks)
 	size_t bufSize;
 	size_t bufCap;
+
+	bool audioInited;
 };
 #endif // WRC_AAC
 
@@ -122,9 +127,65 @@ int WRC__snprintf(char *dst, size_t size, const char *format, ...);
 #define WRC__snprintf snprintf
 #endif // _WIN32
 
+struct WRC__Playlist_Entry
+{
+    struct WRC__Playlist_Entry * next;
+    struct WRC__Playlist_Entry * last;
+    char * url;
+    bool played;
+    int sequence;
+};
+
+struct WRC__Playlist
+{
+    bool hls;
+    bool complete;
+    int polltime;
+    struct timespec lastpoll;
+    char * last_url;
+    char * playlist_url;
+    int sequence;
+    struct WRC__Playlist_Entry *first;
+    struct WRC__Playlist_Entry *end;
+
+    void * buffer;
+    size_t buffer_size;
+};
+
+void WRC__init_playlist(struct WRC__Playlist * playlist);
+void WRC__free_playlist(struct WRC__Playlist * playlist);
+void WRC__playlist_remove_not_seqence(struct WRC__Playlist * playlist, int sequence);
+bool WRC__playlist_add(struct WRC__Playlist * playlist, const char * url, int sequence);
+const char * WRC__playlist_get_next(struct WRC__Playlist* playlist);
+const char * WRC__playlist_get_playlist_url( struct WRC__Playlist* playlist);
+
+bool WRC__decodePlaylist(WRC_Stream* ctx, void* data, size_t size);
+bool WRC__decodePlaylistDefer(WRC_Stream* ctx, void* data, size_t size);
+
+#ifdef WRC_MPEGTS
+#include <tsdemux.h>
+
+bool WRC__decodeMpegts(WRC_Stream* ctx, void* data, size_t size);
+
+/* Buffer size is 10 TS packages */
+#define WRC__MPEGTS_BUFFER_SIZE 1880
+struct WRC__mpegtsContext
+{
+	bool initialized;
+	size_t buffer_size;
+	size_t buffer_remaining; /*It's possible not everything can be parsed at once. So somethig may
+	                          *be left over in buffer*/
+	char buffer[WRC__MPEGTS_BUFFER_SIZE];
+	TSDemuxContext ctx;
+	enum WRC__CONTENT_TYPE contentType;
+};
+#endif
+
+
 struct WRC__Stream
 {
 	char url[2048];
+	struct WRC__Playlist playlist;
 
 	CURL* curl;
 	struct curl_slist* headers;
@@ -166,12 +227,19 @@ struct WRC__Stream
 	struct WRC__aacContext aac;
 #endif
 
+#ifdef WRC_MPEGTS
+	struct WRC__mpegtsContext mpegts;
+#endif
+
 	// function pointers for the implementation of the current format
 
 	// decode returns true if decoding was successful or if it just needs more data
 	//    and false, if there was a non-recoverable error
 	bool (*decode)(struct WRC__Stream* ctx, void* data, size_t size);
 	void (*shutdown)(struct WRC__Stream* ctx);
+#ifdef WRC_MPEGTS
+	void (*shutdown_mpegts)(struct WRC__Stream* ctx);
+#endif
 
 	// function pointers for callbacks to user-code, so the user can play the decoded music
 	// and display (changed) metadata etc

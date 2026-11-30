@@ -11,6 +11,8 @@
 #include "internal.h"
 #include <stdarg.h>
 #include <assert.h>
+#include <time.h>
+#include <unistd.h>
 
 // TODO: some buffering before starting to decode?
 
@@ -166,72 +168,6 @@ static bool decodeDummyFail(WRC_Stream* ctx, void* data, size_t size)
 	return false;
 }
 
-static bool decodePlaylist(WRC_Stream* ctx, void* data, size_t size)
-{
-	char format[20];
-	// create a format for scanf'ing to end of line with correct size
-	snprintf(format, sizeof(format), "%%%zu[^\n]", sizeof(ctx->url) -1);
-
-	// make sure it always terminates
-	((char*)data)[size -1] = 0;
-
-	// check for .pls file type
-	if(strstr(data, "[playlist]") != NULL)
-	{
-		char * file1 = NULL;
-		//check for File1
-		file1 = strstr(data, "File1");
-		if(file1 != NULL)
-		{
-			char * equal = NULL;
-			equal = strstr(file1, "=");
-			if(equal != NULL)
-			{
-				equal ++; // skip "="
-				sscanf(equal, format, ctx->url);
-			}
-		}
-	}
-	else
-	// check for extended .m3u file type
-	if(strstr(data,"#EXTM3U")!= NULL)
-	{
-		//OK, this is a rather brute force way of parsing it...
-		char * http;
-		http = strstr(data, "http://");
-		if(http != NULL)
-		{
-			sscanf(http, format, ctx->url);
-		}
-	}
-	else
-	// undetectable format. Trying raw
-	{
-		char * http;
-		//printf(".raw (simple .m3u) found\n");
-		//printf("--snip--\n %s \n--snip--\n",(char *)data);
-		http = strstr(data, "http://");
-		if(http != NULL)
-		{
-			sscanf(http, format, ctx->url);
-		}
-	}
-
-	if(ctx->url[0] == 0)
-	{
-		WRC__errorReset(ctx, WRC_ERR_UNSUPPORTED_FORMAT, "playlist contains no url");
-		return false;
-	}
-
-	// eliminate CR if present
-	if(ctx->url[strlen(ctx->url)-1] == 0x0D)
-	{
-		ctx->url[strlen(ctx->url)-1] = 0;
-	}
-	//printf("Got URL: \"%s\"\n", ctx->url);
-	return true;
-}
-
 static void handleHeaderLine(WRC_Stream* ctx, const char* line, size_t len)
 {
 	const char* lineAfterEnd = line+len;
@@ -265,19 +201,26 @@ static void handleHeaderLine(WRC_Stream* ctx, const char* line, size_t len)
 		}
 		else
 #endif // WRC_OGG
+#ifdef WRC_MPEGTS
+		if(strCmpToNL(str, "video/MP2T") == 0)
+		{
+			ctx->contentType = WRC_CONTENT_MPEGTS;
+			ctx->decode = WRC__decodeMpegts;
+		}
+		else
+#endif // WRC_MPEGTS
 		if(strCmpToNL(str, "audio/x-mpegurl") == 0 ||
+			strCmpToNL(str, "application/x-mpegurl") == 0 ||
 			strCmpToNL(str, "application/x-winamp-playlist") == 0 ||
 			strCmpToNL(str, "audio/mpegurl") == 0 ||
 			strCmpToNL(str, "audio/mpeg-url") == 0 ||
 			strCmpToNL(str, "audio/playlist") == 0 ||
 			strCmpToNL(str, "audio/scpls") == 0 ||
+			strCmpToNL(str, "application/vnd.apple.mpegurl") == 0 ||
 			strCmpToNL(str, "audio/x-scpls") == 0)
 		{
-			// reset stream url, as this could cause loop if actual playlist result
-			// contains no url
-			ctx->url[0] = 0;
 			ctx->contentType = WRC_CONTENT_PLAYLIST;
-			ctx->decode = decodePlaylist;
+			ctx->decode = WRC__decodePlaylistDefer;
 			ctx->streamState = WRC__STREAM_PLAYLIST;
 		}
 		else
@@ -285,6 +228,7 @@ static void handleHeaderLine(WRC_Stream* ctx, const char* line, size_t len)
 			ctx->contentType = WRC_CONTENT_UNKNOWN;
 			ctx->decode = decodeDummyFail; // this returns false so curlWriteFun() will abort
 			WRC__errorReset(ctx, WRC_ERR_UNSUPPORTED_FORMAT, "unknown content type: %s", str);
+			printf("unknown content type: %s\n", str);
 		}
 	}
 	else if((str = remLineIfStartsWith(line, "icy-name:")))
@@ -357,7 +301,17 @@ void WRC__errorReset(WRC_Stream* ctx, int errCode, const char* format, ...)
 	}
 
 	if(ctx->shutdown != NULL)
+	{
 		ctx->shutdown(ctx);
+		ctx->shutdown = NULL;
+	}
+#ifdef WRC_MPEGTS
+	if(ctx->shutdown_mpegts != NULL)
+	{
+		ctx->shutdown_mpegts(ctx);
+		ctx->shutdown_mpegts = NULL;
+	}
+#endif
 
 	ctx->streamState = WRC__STREAM_ABORT_ERROR;
 }
@@ -651,18 +605,45 @@ static size_t curlHeaderFun(char *buffer, size_t size, size_t nitems, void *user
 static bool prepareCURL(WRC_Stream* ctx)
 {
 	CURL* curl = curl_easy_init();
+	struct timespec now;
 
 	if(curl == NULL)
 	{
 		eprintf("Initializing cURL failed!\n");
 		return false;
 	}
+    	clock_gettime(CLOCK_MONOTONIC, &now);
+	const char * playlist_url = WRC__playlist_get_playlist_url( &(ctx->playlist));
+	const char * url = NULL;
+	if((playlist_url!=NULL) && (ctx->playlist.hls) && (!ctx->playlist.complete))
+	{
+	    if(now.tv_sec > ctx->playlist.lastpoll.tv_sec + ctx->playlist.polltime)
+	    url = playlist_url;
+	}
+
+	if(url == NULL)
+        	url = WRC__playlist_get_next(&ctx->playlist);
+
+	if(url == NULL)
+	{
+	    if((ctx->playlist.hls) && (!ctx->playlist.complete) )
+	    {
+	        int sleeptime = ctx->playlist.lastpoll.tv_sec + ctx->playlist.polltime - now.tv_sec;
+		//printf("Going to sleep %d sec \n",sleeptime);
+		usleep(sleeptime * 1000000);
+		url = playlist_url;
+	    }
+	    else
+	    {
+	        return false;
+	    }
+	}
 
 	struct curl_slist* headers = NULL;
 
 	headers = curl_slist_append(headers, "Icy-MetaData:1");
 
-	curl_easy_setopt(curl, CURLOPT_URL, ctx->url);
+	curl_easy_setopt(curl, CURLOPT_URL, url);
 	curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1 );
 	curl_easy_setopt(curl, CURLOPT_USERAGENT, "libwrclient/1.0");
 	curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
@@ -684,7 +665,8 @@ static bool prepareCURL(WRC_Stream* ctx)
 	return true;
 }
 
-static void resetStreamIntern(WRC_Stream* ctx);
+static void resetStreamIntern(WRC_Stream* ctx, bool keep_audio);
+static void resetCurl(WRC_Stream* ctx);
 
 static bool execCurlRequest(WRC_Stream* ctx)
 {
@@ -697,20 +679,37 @@ static bool execCurlRequest(WRC_Stream* ctx)
 	}
 	if(res == CURLE_OK)
 	{
-		if(ctx->streamState == WRC__STREAM_PLAYLIST)
+		resetCurl(ctx);
+		while((res == CURLE_OK) && ((ctx->streamState == WRC__STREAM_PLAYLIST) || (ctx->playlist.hls)))
 		{
-			// url was playlist. Now we should have the real stream in ctx->url
-			resetStreamIntern(ctx); // keep userAbort if set
-			prepareCURL(ctx);
-
-			res = curl_easy_perform(ctx->curl);
-
-			if(ctx->headers != NULL)
-			{
-				curl_slist_free_all(ctx->headers);
-				ctx->headers = NULL;
+			if((ctx->streamState == WRC__STREAM_PLAYLIST) && (ctx->playlist.buffer != NULL)) {
+				WRC__decodePlaylist(ctx, ctx->playlist.buffer, ctx->playlist.buffer_size);
+				free(ctx->playlist.buffer);
+				ctx->playlist.buffer = NULL;
 			}
+
+			// url was playlist. Now we should have next url in playlist which may be stream or another playlst.
+			//
+			if(prepareCURL(ctx))
+			{
+
+				res = curl_easy_perform(ctx->curl);
+
+				if(ctx->headers != NULL)
+				{
+					curl_slist_free_all(ctx->headers);
+					ctx->headers = NULL;
+				}
+			}
+			else
+			{
+			    /* Most probably no url in playlist any more */
+			    ctx->streamState = WRC__STREAM_ABORT_GRACEFULLY;
+			    res = 1;
+			}
+			resetCurl(ctx);
 		}
+		resetStreamIntern(ctx, false);
 	}
 
 	if(res != CURLE_OK)
@@ -729,7 +728,7 @@ static bool execCurlRequest(WRC_Stream* ctx)
 }
 
 #define WRC_CTX_FREE(x) free(ctx->x); ctx->x = NULL;
-static void resetStreamIntern(WRC_Stream* ctx)
+static void resetCurl(WRC_Stream* ctx)
 {
 	// basically, we wanna clear everything except for the URL and the user supplied callbacks
 	if(ctx->curl != NULL)
@@ -739,14 +738,26 @@ static void resetStreamIntern(WRC_Stream* ctx)
 
 		// the header are already taken care of in execCurlRequest()
 	}
-	ctx->contentType = WRC_CONTENT_UNKNOWN;
 	WRC_CTX_FREE(contentTypeHeaderVal);
+}
+
+static void resetStreamIntern(WRC_Stream* ctx, bool keep_audio)
+{
+	ctx->contentType = WRC_CONTENT_UNKNOWN;
 
 	if(ctx->shutdown != NULL)
 	{
 		ctx->shutdown(ctx);
 		ctx->shutdown = NULL;
 	}
+#ifdef WRC_MPEGTS
+	if(ctx->shutdown_mpegts != NULL)
+	{
+		ctx->shutdown_mpegts(ctx);
+		ctx->shutdown_mpegts = NULL;
+	}
+#endif
+
 
 	ctx->streamState = WRC__STREAM_FRESH;
 
@@ -760,8 +771,11 @@ static void resetStreamIntern(WRC_Stream* ctx)
 	ctx->icyMetaBytesWritten = 0;
 	ctx->dataReadSinceLastIcyMeta = 0;
 
-	ctx->sampleRate = 44100;
-	ctx->numChannels = 2;
+        if(!keep_audio)
+	{
+		ctx->sampleRate = 44100;
+		ctx->numChannels = 2;
+	}
 
 	WRC_CTX_FREE(icyName);
 	WRC_CTX_FREE(icyGenre);
@@ -775,7 +789,7 @@ static void resetStreamIntern(WRC_Stream* ctx)
 
 static void resetStream(WRC_Stream* ctx)
 {
-	resetStreamIntern(ctx);
+	resetStreamIntern(ctx, false);
 	ctx->userAbort = false;
 }
 
@@ -846,6 +860,9 @@ WRC_Stream* WRC_CreateStream(const char* url, WRC_playbackCB playbackFn,
 	}
 
 	memcpy(ret->url, url, urlLen+1); // +1 to also copy terminating '\0'
+
+	WRC__init_playlist(&(ret->playlist));
+	WRC__playlist_add(&(ret->playlist), ret->url, 0);
 
 	ret->playbackCB = playbackFn;
 	ret->initAudioCB = initAudioFn;
@@ -926,6 +943,7 @@ void WRC_CleanupStream(WRC_Stream* stream)
 	if(stream != NULL)
 	{
 		resetStream(stream);
+		WRC__free_playlist(&stream->playlist);
 		free(stream);
 	}
 }
