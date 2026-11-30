@@ -642,7 +642,7 @@ static bool prepareCURL(WRC_Stream* ctx)
 	struct curl_slist* headers = NULL;
 
 	headers = curl_slist_append(headers, "Icy-MetaData:1");
-
+printf("Going to read: %s\n", url);
 	curl_easy_setopt(curl, CURLOPT_URL, url);
 	curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1 );
 	curl_easy_setopt(curl, CURLOPT_USERAGENT, "libwrclient/1.0");
