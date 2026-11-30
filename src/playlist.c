@@ -9,6 +9,8 @@
 
 #include "internal.h"
 
+static void WRC__clear_playlist(struct WRC__Playlist * playlist);
+
 /* Count the number of lines in given text buffer */
 static size_t line_count (void * data, size_t size)
 {
@@ -51,12 +53,12 @@ static size_t get_lines (void * data, size_t size, char** array, size_t lines)
     for(str_found = 0; (str_found < lines) && (consumed < size); str_found ++)
     {
         /* copy a single line */
-        for(size_t a = 0; (a < size - consumed) ; a++)
+        for(size_t a = 0; (a <= size - consumed) ; a++)
         {
-            if((str[a] == '\n') || (a == (size - consumed - 1))) {
-	        array[str_found] = (char *) malloc(a +1);
+            if((str[a] == '\n') || (a == (size - consumed))) {
+	        array[str_found] = (char *) malloc(a +2);
                 memcpy(array[str_found], str, a);
-	        array[str_found][a] = 0;
+	        array[str_found][a+1] = 0;
 	        // eliminate CR if present
 	        if(array[str_found][a-1] == 0x0D)
 	        {
@@ -259,8 +261,9 @@ bool WRC__decodePlaylist(WRC_Stream* ctx, void* data, size_t size)
 	    if(find_tag(line_array, lines, "#EXT-X-STREAM-INF", 0) != -1)
 	    {
 	        /* HLS master playlist. Search for #EXT-X-STREAM-INF */
+                playlistUpdatePlaylistUrl(&(ctx->playlist), ctx->playlist.last_url);
 	        /* Clear pld playlist entries here */
-	        WRC__free_playlist(&ctx->playlist);
+	        WRC__clear_playlist(&ctx->playlist);
 		/* part if HLS protol */
 		ctx->playlist.hls=true;;
 		size_t offset = find_tag(line_array, lines, "#EXT-X-STREAM-INF", 0);
@@ -323,7 +326,7 @@ bool WRC__decodePlaylist(WRC_Stream* ctx, void* data, size_t size)
 	    {
 	        /*Standard playlist. Search for #EXTINF*/
 	        /* Clear pld playlist entries here */
-	        WRC__free_playlist(&ctx->playlist);
+	        WRC__clear_playlist(&ctx->playlist);
 		size_t offset = find_tag(line_array, lines, "#EXTINF", 0);
 		for(; offset != -1; offset = find_tag(line_array, lines, "#EXTINF", offset))
 		{
@@ -345,7 +348,7 @@ bool WRC__decodePlaylist(WRC_Stream* ctx, void* data, size_t size)
 	{
 	    //printf("found .pls Playlist\n");
 	    /* Clear pld playlist entries here */
-	    WRC__free_playlist(&ctx->playlist);
+	    WRC__clear_playlist(&ctx->playlist);
 	    size_t offset = find_tag(line_array, lines, "File", 0);
 	    for(; offset != -1; offset = find_tag(line_array, lines, "File", offset))
 	    {
@@ -364,7 +367,7 @@ bool WRC__decodePlaylist(WRC_Stream* ctx, void* data, size_t size)
 	{
 	    printf("Undetectable playlist type. Try to guess raw links.\n");
 	    /* Clear pld playlist entries here */
-	    WRC__free_playlist(&ctx->playlist);
+	    WRC__clear_playlist(&ctx->playlist);
 	    size_t offset = find_tag(line_array, lines, "http://", 0);
 	    for(; offset != -1; offset = find_tag(line_array, lines, "http://", offset))
 	    {
@@ -405,7 +408,7 @@ void WRC__init_playlist(struct WRC__Playlist * playlist)
     playlist->sequence=0;
 }
 
-void WRC__free_playlist(struct WRC__Playlist * playlist)
+static void WRC__clear_playlist(struct WRC__Playlist * playlist)
 {
     struct WRC__Playlist_Entry* entry = playlist->first;
     int count = 0;
@@ -430,6 +433,23 @@ void WRC__free_playlist(struct WRC__Playlist * playlist)
 	count ++;
     }
     //printf("Removed %d entries from playlist\n", count);
+    if(playlist->buffer != NULL)
+    {
+        free(playlist->buffer);
+    }
+    playlist->first=NULL;
+    playlist->end=NULL;
+    playlist->hls=false;
+    playlist->complete=false;
+    playlist->polltime = 0;
+    playlist->buffer=NULL;
+    playlist->buffer_size=0;
+    playlist->sequence=0;
+}
+
+void WRC__free_playlist(struct WRC__Playlist * playlist)
+{
+    WRC__clear_playlist(playlist);
     if(playlist->playlist_url != NULL)
     {
         free(playlist->playlist_url);
@@ -437,10 +457,6 @@ void WRC__free_playlist(struct WRC__Playlist * playlist)
     if(playlist->last_url != NULL)
     {
         free(playlist->last_url);
-    }
-    if(playlist->buffer != NULL)
-    {
-        free(playlist->buffer);
     }
     /* reset content */
     WRC__init_playlist(playlist);
