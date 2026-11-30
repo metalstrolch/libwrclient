@@ -271,6 +271,8 @@ bool WRC__decodePlaylist(WRC_Stream* ctx, void* data, size_t size)
 		{
 		    if(offset < lines -1)
 		    {
+		        /* we keep only the last entry of the mater playlist here */
+	                WRC__clear_playlist(&ctx->playlist);
 			updateUrls(ctx, line_array[offset +1], sequence);
 		    }
 		    offset ++;
