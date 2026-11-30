@@ -71,6 +71,66 @@ static size_t get_lines (void * data, size_t size, char** array, size_t lines)
     return str_found;
 }
 
+static char * decodeMapTag(const char * tag)
+{
+    char * buffer = NULL;
+    const char * URI = strstr(tag, "URI=\"");
+    if(URI != NULL)
+    {
+        URI += 5; /* Skip "URI=\"" */
+        buffer = malloc(strlen(URI) +1);
+	size_t a = 0;
+	for(; (URI[a] != 0) && (URI[a] != '\"') ; a ++)
+	{
+	    buffer[a] = URI[a];
+	    buffer[a+1] = 0;
+	}
+    }
+
+    return buffer;
+}
+
+static char * handleRootRelativeUrl(WRC_Stream* ctx, const char * url)
+{
+    /* get base url from playlist */
+    if(ctx->playlist.last_url == NULL)
+        return NULL;
+
+    /* copy the stream to make it editable */
+    char * buffer = (char *) malloc(strlen(ctx->playlist.last_url) + strlen(url) +1);
+    sprintf(buffer, "%s", ctx->playlist.last_url);
+
+    /* find the "//" */
+    size_t a = 0;
+    while(buffer[a] != 0)
+    {
+        if((buffer[a] == '/') && (buffer[a+1] == '/'))
+	{
+	    /* got "//". Find next / */
+	    a += 2; /* skip the // */
+	    while(buffer[a] != 0)
+	    {
+	        if(buffer[a] == '/')
+		{
+		    buffer[a] = 0;
+		}
+		else
+		{
+		    a ++;
+		}
+	    }
+	}
+	else
+	{
+	    a ++;
+	}
+    }
+    /* add relative url */
+    sprintf(&buffer[strlen(buffer)],"%s", url);
+    return buffer;
+
+}
+
 static char * handleRelativeUrl(WRC_Stream* ctx, const char * url)
 {
     /* get base url from playlist */
@@ -111,7 +171,11 @@ static bool updateUrls(WRC_Stream* ctx, const char * url, int sequence)
         && (strstr(url, "https://") == NULL)
         && (strstr(url, "HTTPS://") == NULL))
     {
-        char * fixed_url =  handleRelativeUrl(ctx, url);
+        char * fixed_url = NULL;
+        if(url[0] == '/')
+            fixed_url=handleRootRelativeUrl(ctx, url);
+        else
+            fixed_url=handleRelativeUrl(ctx, url);
         //printf("Found relative URL \"%s\"\n", fixed_url);
 	WRC__playlist_add(&(ctx->playlist), fixed_url, sequence);
 	if(fixed_url != NULL)
@@ -231,6 +295,18 @@ bool WRC__decodePlaylist(WRC_Stream* ctx, void* data, size_t size)
 		{
 		    ctx->playlist.complete = true;
 		}
+		size_t maptag = find_tag(line_array, lines, "#EXT-X-MAP:", 0);
+		if(maptag != -1)
+		{
+		    //#EXT-X-MAP:URI="/dyseg/map/es/0:r1-live-1:1:1795679958167-a-1/init.mp4"
+		    char * mapUri = decodeMapTag(line_array[maptag]);
+		    if(mapUri != NULL)
+		    {
+			updateUrls(ctx, mapUri ,sequence);
+		        free(mapUri);
+		    }
+		}
+		/* find #EXT-X-MAP URI and add it to playlist */
 
 		size_t offset = find_tag(line_array, lines, "#EXTINF", 0);
 		for(; offset != -1; offset = find_tag(line_array, lines, "#EXTINF", offset))
