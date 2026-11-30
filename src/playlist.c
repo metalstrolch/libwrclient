@@ -43,32 +43,42 @@ static size_t find_tag (char ** array, size_t lines, const char * tag, size_t of
 static size_t get_lines (void * data, size_t size, char** array, size_t lines)
 {
     size_t str_found = 0;
-    size_t consumed = 0;
-    char * str = (char*)data;
     if((array == NULL) || (lines == 0))
     {
         return str_found;
     }
-    /* Try to fetch all possible. Stop if running out of data or lines */
-    for(str_found = 0; (str_found < lines) && (consumed < size); str_found ++)
+    char * start = (char *) data;
+    size_t a = 0;
+    for(a = 0; (a < size) && (str_found < lines); a++)
     {
-        /* copy a single line */
-        for(size_t a = 0; (a <= size - consumed) ; a++)
-        {
-            if((str[a] == '\n') || (a == (size - consumed))) {
-	        array[str_found] = (char *) malloc(a +2);
-                memcpy(array[str_found], str, a);
-	        array[str_found][a+1] = 0;
-	        // eliminate CR if present
-	        if(array[str_found][a-1] == 0x0D)
-	        {
-                    array[str_found][a-1] = 0;
-                }
-		str = &(str[a+1]);
-		consumed += a+1;
-	        break;
-	    }
+        if(((char *) data)[a] == '\n')
+	{
+	    size_t s_size = &((char*)data)[a] - start;
+	    array[str_found] = (char*) malloc (s_size +1);
+	    memcpy(array[str_found], start, s_size);
+	    array[str_found][s_size] = 0;
+	    // eliminate CR if present
+	    if(array[str_found][s_size - 1] == 0x0D)
+	    {
+                array[str_found][s_size - 1] = 0;
+            }
+	    str_found ++;
+	    start = &((char*) data)[a + 1];
 	}
+    }
+    /* Last string does not end with newline */
+    if((a == size) && (str_found < lines))
+    {
+	size_t s_size = &((char*)data)[a] - start;
+	array[str_found] = (char*) malloc (s_size +1);
+	memcpy(array[str_found], start, s_size);
+	array[str_found][s_size] = 0;
+	// eliminate CR if present
+	if(array[str_found][s_size - 1] == 0x0D)
+	{
+            array[str_found][s_size - 1] = 0;
+        }
+	str_found ++;
     }
     return str_found;
 }
@@ -219,18 +229,22 @@ bool WRC__decodePlaylistDefer(WRC_Stream* ctx, void* data, size_t size)
 	 * until then in buffer*/
 	if(ctx->playlist.buffer == NULL)
 	{
-		ctx->playlist.buffer = malloc(size);
+		ctx->playlist.buffer = malloc(size +1);
 		if(ctx->playlist.buffer == NULL)
 			return false;
 		memcpy(ctx->playlist.buffer, data, size);
+		/* Paranoia. Ensure trailing 0 */
+		((char *)data)[size] = 0;
 		ctx->playlist.buffer_size=size;
 	}
 	else
 	{
-		ctx->playlist.buffer = realloc(ctx->playlist.buffer, ctx->playlist.buffer_size + size);
+		ctx->playlist.buffer = realloc(ctx->playlist.buffer, ctx->playlist.buffer_size + size +1);
 		if(ctx->playlist.buffer == NULL)
 			return false;
 		memcpy(ctx->playlist.buffer + ctx->playlist.buffer_size, data, size);
+		/* Paranoia. Ensure trailing 0 */
+		((char *)data)[ctx->playlist.buffer_size + size] = 0;
 		ctx->playlist.buffer_size+=size;
 	}
 	return true;
