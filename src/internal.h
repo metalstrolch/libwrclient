@@ -67,6 +67,14 @@ enum WRC__OGG_DECODE_STATE {
 #ifdef WRC_MP3
 #include <mpg123.h>
 
+struct WRC__mp3Context
+{
+	mpg123_handle* handle;
+	char * id3_title;
+	char * id3_artist;
+	char * id3_album;
+};
+
 bool WRC__decodeMP3(WRC_Stream* ctx, void* data, size_t size);
 #endif // WRC_MP3
 
@@ -132,6 +140,10 @@ struct WRC__Playlist_Entry
     struct WRC__Playlist_Entry * next;
     struct WRC__Playlist_Entry * last;
     char * url;
+
+    /* HLS meta data */
+    char * title;
+
     bool played;
     int sequence;
 };
@@ -155,8 +167,8 @@ struct WRC__Playlist
 void WRC__init_playlist(struct WRC__Playlist * playlist);
 void WRC__free_playlist(struct WRC__Playlist * playlist);
 void WRC__playlist_remove_not_seqence(struct WRC__Playlist * playlist, int sequence);
-bool WRC__playlist_add(struct WRC__Playlist * playlist, const char * url, int sequence);
-const char * WRC__playlist_get_next(struct WRC__Playlist* playlist);
+bool WRC__playlist_add(struct WRC__Playlist * playlist, const char * url, const char * title, int sequence);
+const char * WRC__playlist_get_next(struct WRC__Stream* ctx);
 const char * WRC__playlist_get_playlist_url( struct WRC__Playlist* playlist);
 
 bool WRC__decodePlaylist(WRC_Stream* ctx, void* data, size_t size);
@@ -181,6 +193,17 @@ struct WRC__mpegtsContext
 };
 #endif
 
+/* higher value means higher priority. Order enum accordingly */
+enum WRC__TITLE_SOURCE
+{
+	WRC_TITLE_SOURCE_NONE = 0,
+	WRC_TITLE_SOURCE_PLAYLIST,
+	WRC_TITLE_SOURCE_ID3,
+	WRC_TITLE_SOURCE_OGG,
+	WRC_TITLE_SOURCE_ICY
+};
+
+void WRC_currentTitle(WRC_Stream* ctx, const char* currentTitle, enum WRC__TITLE_SOURCE source);
 
 struct WRC__Stream
 {
@@ -198,6 +221,7 @@ struct WRC__Stream
 	char headerBuf[8192];
 	int headerBufAfterEndIdx;
 
+	/* icecast meta data */
 	int  icyMetaInt;
 	// the metadata sent periodically, cannot be more than this
 	// two buffers to swap between them (metadata could be split up into multiple packets)
@@ -216,7 +240,7 @@ struct WRC__Stream
 	char* icyDescription;
 
 #ifdef WRC_MP3
-	mpg123_handle* handle;
+	struct WRC__mp3Context mp3;
 #endif
 
 #ifdef WRC_OGG
@@ -240,6 +264,8 @@ struct WRC__Stream
 #ifdef WRC_MPEGTS
 	void (*shutdown_mpegts)(struct WRC__Stream* ctx);
 #endif
+	char * lastTitle;
+	enum WRC__TITLE_SOURCE lastTitleSource;
 
 	// function pointers for callbacks to user-code, so the user can play the decoded music
 	// and display (changed) metadata etc

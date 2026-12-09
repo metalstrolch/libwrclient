@@ -363,10 +363,7 @@ static void stripIcyMetaBufAndTellUser(WRC_Stream* ctx, char* str)
 
 	*streamTitleEnd = '\0'; // cut off "';"
 
-	if(ctx->currentTitleCB != NULL)
-	{
-		ctx->currentTitleCB(ctx->userdata, streamTitleStart);
-	}
+	WRC_currentTitle(ctx, streamTitleStart, WRC_TITLE_SOURCE_ICY);
 }
 
 static size_t curlWriteFun(void* freshData, size_t size, size_t nmemb, void* context)
@@ -622,7 +619,7 @@ static bool prepareCURL(WRC_Stream* ctx)
 	}
 
 	if(url == NULL)
-        	url = WRC__playlist_get_next(&ctx->playlist);
+		url = WRC__playlist_get_next(ctx);
 
 	if(url == NULL)
 	{
@@ -791,6 +788,10 @@ static void resetStream(WRC_Stream* ctx)
 {
 	resetStreamIntern(ctx, false);
 	ctx->userAbort = false;
+	if(ctx->lastTitle != NULL)
+		free(ctx->lastTitle);
+	ctx->lastTitle = NULL;
+	ctx->lastTitleSource = WRC_TITLE_SOURCE_NONE;
 }
 
 
@@ -862,7 +863,10 @@ WRC_Stream* WRC_CreateStream(const char* url, WRC_playbackCB playbackFn,
 	memcpy(ret->url, url, urlLen+1); // +1 to also copy terminating '\0'
 
 	WRC__init_playlist(&(ret->playlist));
-	WRC__playlist_add(&(ret->playlist), ret->url, 0);
+	WRC__playlist_add(&(ret->playlist), ret->url, NULL, 0);
+
+	ret->lastTitle = NULL;
+	ret->lastTitleSource = WRC_TITLE_SOURCE_NONE;
 
 	ret->playbackCB = playbackFn;
 	ret->initAudioCB = initAudioFn;
@@ -945,5 +949,23 @@ void WRC_CleanupStream(WRC_Stream* stream)
 		resetStream(stream);
 		WRC__free_playlist(&stream->playlist);
 		free(stream);
+	}
+}
+
+void WRC_currentTitle(WRC_Stream* ctx, const char* currentTitle, enum WRC__TITLE_SOURCE source)
+{
+	printf("Title source %s %d\n", currentTitle, source);
+	if((ctx->currentTitleCB != NULL) && (currentTitle != NULL) && (source >= ctx->lastTitleSource))
+	{
+		if((ctx->lastTitle == NULL) || (strcmp(ctx->lastTitle, currentTitle) != 0))
+		{
+			/* remember last source and title */
+			ctx->lastTitleSource = source;
+			if(ctx->lastTitle != NULL)
+				free(ctx->lastTitle);
+			ctx->lastTitle = (char *) malloc(strlen(currentTitle) +1);
+			sprintf(ctx->lastTitle, "%s", currentTitle);
+			ctx->currentTitleCB(ctx->userdata, currentTitle);
+		}
 	}
 }

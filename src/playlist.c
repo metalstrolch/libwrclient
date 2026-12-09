@@ -102,6 +102,23 @@ static char * decodeMapTag(const char * tag)
     return buffer;
 }
 
+static char * decodeExtinfTag(const char * tag)
+{
+    char * buffer = NULL;
+    /* find first ',' in tag */
+    size_t a = 0;
+    for(a = 0; tag[a] != 0; a++)
+    {
+        if(tag[a] == ',')
+	{
+	    buffer=(char *) malloc(strlen(&(tag[a +1])));
+	    sprintf(buffer, "%s", &(tag[a +1]));
+	    return buffer;
+	}
+    }
+    return buffer;
+}
+
 static char * handleRootRelativeUrl(WRC_Stream* ctx, const char * url)
 {
     /* get base url from playlist */
@@ -176,7 +193,7 @@ static char * handleRelativeUrl(WRC_Stream* ctx, const char * url)
     return buffer;
 }
 
-static bool updateUrls(WRC_Stream* ctx, const char * url, int sequence)
+static bool updateUrls(WRC_Stream* ctx, const char * url, const char * title, int sequence)
 {
     if((strstr(url, "http://") == NULL)
         && (strstr(url, "HTTP://") == NULL)
@@ -189,14 +206,14 @@ static bool updateUrls(WRC_Stream* ctx, const char * url, int sequence)
         else
             fixed_url=handleRelativeUrl(ctx, url);
         //printf("Found relative URL \"%s\"\n", fixed_url);
-	WRC__playlist_add(&(ctx->playlist), fixed_url, sequence);
+	WRC__playlist_add(&(ctx->playlist), fixed_url, title, sequence);
 	if(fixed_url != NULL)
 	    free(fixed_url);
     }
     else
     {
         //printf("Found URL \"%s\"\n", url);
-	WRC__playlist_add(&(ctx->playlist), url, sequence);
+	WRC__playlist_add(&(ctx->playlist), url, title, sequence);
     }
     return true;
 }
@@ -287,7 +304,7 @@ bool WRC__decodePlaylist(WRC_Stream* ctx, void* data, size_t size)
 		    {
 		        /* we keep only the last entry of the mater playlist here */
 	                WRC__clear_playlist(&ctx->playlist);
-			updateUrls(ctx, line_array[offset +1], sequence);
+			updateUrls(ctx, line_array[offset +1], NULL, sequence);
 		    }
 		    offset ++;
 		}
@@ -314,6 +331,8 @@ bool WRC__decodePlaylist(WRC_Stream* ctx, void* data, size_t size)
 		{
 		    ctx->playlist.complete = true;
 		}
+
+		/* find #EXT-X-MAP URI and add it to playlist */
 		size_t maptag = find_tag(line_array, lines, "#EXT-X-MAP:", 0);
 		if(maptag != -1)
 		{
@@ -321,34 +340,37 @@ bool WRC__decodePlaylist(WRC_Stream* ctx, void* data, size_t size)
 		    char * mapUri = decodeMapTag(line_array[maptag]);
 		    if(mapUri != NULL)
 		    {
-			updateUrls(ctx, mapUri ,sequence);
+			updateUrls(ctx, mapUri, NULL, sequence);
 		        free(mapUri);
 		    }
 		}
-		/* find #EXT-X-MAP URI and add it to playlist */
 
+		/* find EXTINF tag and add playlist entries */
 		size_t offset = find_tag(line_array, lines, "#EXTINF", 0);
 		for(; offset != -1; offset = find_tag(line_array, lines, "#EXTINF", offset))
 		{
+                    char * title = decodeExtinfTag(line_array[offset]);
 		    if(offset < lines -1)
 		    {
-			updateUrls(ctx, line_array[offset +1],sequence);
+			updateUrls(ctx, line_array[offset +1], title, sequence);
 		    }
+		    if(title != NULL)
+                       free(title);
 		    offset ++;
 		}
 		ctx->playlist.hls=true;
             }
 	    else if(find_tag(line_array, lines, "#EXTINF", 0) != -1)
 	    {
-	        /*Standard playlist. Search for #EXTINF*/
-	        /* Clear pld playlist entries here */
+	        /* Standard playlist. Search for #EXTINF */
+	        /* Clear old playlist entries here */
 	        WRC__clear_playlist(&ctx->playlist);
 		size_t offset = find_tag(line_array, lines, "#EXTINF", 0);
 		for(; offset != -1; offset = find_tag(line_array, lines, "#EXTINF", offset))
 		{
 		    if(offset < lines -1)
 		    {
-			updateUrls(ctx, line_array[offset +1],sequence);
+			updateUrls(ctx, line_array[offset +1], NULL, sequence);
 		    }
 		    offset ++;
 		}
@@ -373,7 +395,7 @@ bool WRC__decodePlaylist(WRC_Stream* ctx, void* data, size_t size)
                 if(equal != NULL)
                 {
                     equal ++; // skip "="
-		    updateUrls(ctx, equal, sequence);
+		    updateUrls(ctx, equal, NULL, sequence);
                 }
 		offset ++;
 	    }
@@ -387,7 +409,7 @@ bool WRC__decodePlaylist(WRC_Stream* ctx, void* data, size_t size)
 	    size_t offset = find_tag(line_array, lines, "http://", 0);
 	    for(; offset != -1; offset = find_tag(line_array, lines, "http://", offset))
 	    {
-		updateUrls(ctx, line_array[offset], sequence);
+		updateUrls(ctx, line_array[offset], NULL, sequence);
 		offset ++;
 	    }
 	    ctx->playlist.complete = true;
@@ -445,6 +467,10 @@ static void WRC__clear_playlist(struct WRC__Playlist * playlist)
 	{
 	    free (to_free->url);
 	}
+	if(to_free->title != NULL)
+	{
+	    free (to_free->title);
+	}
 	free(to_free);
 	count ++;
     }
@@ -478,7 +504,7 @@ void WRC__free_playlist(struct WRC__Playlist * playlist)
     WRC__init_playlist(playlist);
 }
 
-bool WRC__playlist_add(struct WRC__Playlist * playlist, const char * url, int sequence)
+bool WRC__playlist_add(struct WRC__Playlist * playlist, const char * url, const char * title, int sequence)
 {
     /* check if we already have that entry */
     struct WRC__Playlist_Entry* entry = playlist->first;
@@ -486,7 +512,14 @@ bool WRC__playlist_add(struct WRC__Playlist * playlist, const char * url, int se
     {
         if(strcmp(entry->url, url) == 0)
 	{
-	    /* already known. Update sequence and bail out */
+	    /* already known. Update sequence and title and bail out */
+	    if(title != NULL)
+	    {
+                if(entry->title != NULL)
+                    free(entry->title);
+                entry->title = (char *) malloc(strlen(title) +1);
+		sprintf(entry->title, "%s", title);
+	    }
 	    entry->sequence = sequence;
 	    return false;
 	}
@@ -504,11 +537,22 @@ bool WRC__playlist_add(struct WRC__Playlist * playlist, const char * url, int se
     /* allocate a new playlist entry */
     entry = (struct WRC__Playlist_Entry *) malloc (sizeof(struct WRC__Playlist_Entry));
     entry->url = (char *) malloc(strlen(url) +1);
+    if(title != NULL)
+    {
+        entry->title = (char *) malloc(strlen(title) +1);
+        sprintf(entry->title, "%s", title);
+    }
+    else
+    {
+        entry->title = (char *) malloc(1);
+        entry->title[0] = 0;
+    }
     sprintf(entry->url, "%s", url);
     entry->sequence = sequence;
     entry->next = NULL;
     entry->last = NULL;
     entry->played=false;
+    //printf("Add playlist entry: %s \"%s\"\n", entry->url, entry->title);
     /* add it last in list */
     if(playlist->first == NULL || playlist->end == NULL)
     {
@@ -530,19 +574,21 @@ const char * WRC__playlist_get_playlist_url( struct WRC__Playlist* playlist)
     return playlist->playlist_url;
 }
 
-const char * WRC__playlist_get_next(struct WRC__Playlist* playlist)
+const char * WRC__playlist_get_next(WRC_Stream* ctx)
 {
-    struct WRC__Playlist_Entry* entry = playlist->first;
+    struct WRC__Playlist_Entry* entry = ctx->playlist.first;
     while(entry != NULL)
     {
         if(!entry->played)
 	{
 	    entry->played = true;
 	    /* remember last url */
-            playlistUpdateLast(playlist, entry->url);
+            playlistUpdateLast(&(ctx->playlist), entry->url);
+            if(entry->title[0] != 0)
+                WRC_currentTitle(ctx, entry->title, WRC_TITLE_SOURCE_PLAYLIST);
 	    return entry->url;
 	}
-        if(entry != playlist->end)
+        if(entry != ctx->playlist.end)
 	{
 	    entry = entry->next;
 	}

@@ -64,30 +64,27 @@ static bool initOGG(WRC_Stream* ctx)
 
 static void sendCurrentTitleToUser(WRC_Stream* ctx, const char* artist, const char* title)
 {
-	if(ctx->currentTitleCB != NULL)
+	if(artist == NULL)
 	{
-		if(artist == NULL)
+		if(title == NULL)
 		{
-			if(title == NULL)
-			{
-				ctx->currentTitleCB(ctx->userdata, "???");
-			}
-			else
-			{
-				ctx->currentTitleCB(ctx->userdata, title);
-			}
-		}
-		else if(title == NULL)
-		{
-			title = "Unknown Title";
-			ctx->currentTitleCB(ctx->userdata, artist);
+			WRC_currentTitle(ctx, "???", WRC_TITLE_SOURCE_OGG);
 		}
 		else
 		{
-			char buf[512];
-			WRC__snprintf(buf, sizeof(buf), "%s - %s", artist, title);
-			ctx->currentTitleCB(ctx->userdata, buf);
+			WRC_currentTitle(ctx, title, WRC_TITLE_SOURCE_OGG);
 		}
+	}
+	else if(title == NULL)
+	{
+		title = "Unknown Title";
+		WRC_currentTitle(ctx, artist, WRC_TITLE_SOURCE_OGG);
+	}
+	else
+	{
+		char buf[512];
+		WRC__snprintf(buf, sizeof(buf), "%s - %s", artist, title);
+		WRC_currentTitle(ctx, buf, WRC_TITLE_SOURCE_OGG);
 	}
 }
 
