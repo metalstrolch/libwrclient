@@ -157,7 +157,10 @@ static int strCmpToNL(const char* str, const char* cmpStr)
 	if(startCmp != 0) return startCmp;
 	// so the first len chars were equal.. if this is str's end, that's ok.
 	char nextC = str[len];
-	if(nextC == '\r' || nextC == '\n' || nextC == '\0')
+	// Sometimes there is garbage or encoding information behind the content-type header.
+	// So allow the content type to end by a space and a ";" as erll turning this into a
+	// not really only string compare to newline function.
+	if(nextC == '\r' || nextC == '\n' || nextC == '\0' || nextC == ';' || nextC == ' ')
 		return 0;
 	else
 		return 1;
