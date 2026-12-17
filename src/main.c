@@ -205,7 +205,7 @@ static void handleHeaderLine(WRC_Stream* ctx, const char* line, size_t len)
 		else
 #endif // WRC_OGG
 #ifdef WRC_MPEGTS
-		if(strCmpToNL(str, "video/MP2T") == 0)
+		if(strCmpToNL(str, "video/MP2T") == 0 || strCmpToNL(str, "video/m2ts") == 0 )
 		{
 			ctx->contentType = WRC_CONTENT_MPEGTS;
 			ctx->decode = WRC__decodeMpegts;
