@@ -30,7 +30,18 @@ void event_cb(TSDemuxContext *ctx, uint16_t pid, TSDEventId event_id, void *data
 				//printf("ISO/IEC 13818-7 Audio (AAC) with ADTS transport\n");
 				reg = true;
 				/* remeber we found AAC */
+				printf("Got AAC\n");
 				c->mpegts.contentType = WRC_CONTENT_AAC;
+			}
+#endif
+#ifdef WRC_MP3
+			if(prog->stream_type == 0x03)
+			{
+				//printf("iISO/IEC 11172 Audio\n");
+				reg = true;
+				/* remeber we found MP3 */
+				printf("Got MP3\n");
+				c->mpegts.contentType = WRC_CONTENT_MP3;
 			}
 #endif
 			if(reg)
@@ -51,6 +62,12 @@ void event_cb(TSDemuxContext *ctx, uint16_t pid, TSDEventId event_id, void *data
 		if(c->mpegts.contentType == WRC_CONTENT_AAC)
 		{
 			WRC__decodeAAC(c, (void*)pes->data_bytes, pes->data_bytes_length);
+		}
+#endif
+#ifdef WRC_MP3
+		if(c->mpegts.contentType == WRC_CONTENT_MP3)
+		{
+			WRC__decodeMP3(c, (void*)pes->data_bytes, pes->data_bytes_length);
 		}
 #endif
 	}

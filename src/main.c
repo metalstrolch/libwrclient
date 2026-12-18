@@ -188,7 +188,7 @@ static void handleHeaderLine(WRC_Stream* ctx, const char* line, size_t len)
 #endif // WRC_MP3
 #ifdef WRC_AAC
 		if(strCmpToNL(str, "audio/aac") == 0 || strCmpToNL(str, "audio/aacp") == 0 ||
-			strCmpToNL(str, "audio/x-aac") == 0)
+			strCmpToNL(str, "audio/x-aac") == 0 || (strCmpToNL(str, "application/octet-stream") == 0 && ctx->playlist.hls))
 		{
 			ctx->contentType = WRC_CONTENT_AAC;
 			ctx->decode = WRC__decodeAAC;
